@@ -1,0 +1,132 @@
+#include "stm32f1xx.h"
+
+void SystemClock_Config(void) {
+    // 1. Включение HSE и ожидание его готовности
+    // Внешнее тактирование
+    RCC->CR |= RCC_CR_HSEON;
+    while (!(RCC->CR & RCC_CR_HSERDY));
+    
+    // Сброс регистра конфигурации тактирования
+    RCC->CFGR = 0;
+    
+    // 2. Настройка предделителей шин
+    RCC->CFGR |= RCC_CFGR_HPRE_0;       // AHB  предделитель /1 = 72 MГц
+    RCC->CFGR |= RCC_CFGR_PPRE1_DIV2;   // APB1 предделитель /2 = 36 МГц
+    RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;   // APB2 предделитель /1 = 72 МГц
+
+    // 3. PLL
+    RCC->CFGR &= ~RCC_CFGR_PLLMULL;     // сброс регистра PLLMULL
+    RCC->CFGR |= RCC_CFGR_PLLMULL9;     // PLLMULL = 9
+    RCC->CFGR |= RCC_CFGR_PLLSRC;       // PLLXTPRE на PLL
+    RCC->CFGR |= RCC_CFGR_PLLXTPRE_HSE; // HSE на PLLXTPRE
+
+    // 4. Настройка Flash памяти
+    FLASH->ACR |= FLASH_ACR_LATENCY_2;  // Задержка доступа к памяти 2 такта 
+    FLASH->ACR |= FLASH_ACR_PRFTBE;     // Подгрузка инструкций пачками (prefetch четыре инструкции за раз)
+
+    // 5. Включение PLL и ожидание готовности
+    RCC->CR |= RCC_CR_PLLON;
+    while (!(RCC->CR & RCC_CR_PLLRDY));
+    
+    // 6. Переключение системной частоты на PLL
+    RCC->CFGR |= RCC_CFGR_SW_PLL; // SW на PLL
+    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL);
+}
+
+// Функция настройки PWM на PA8 (TIM1_CH1)
+void PWM_Init(void) {
+    // 1. Включение тактирования GPIOA и TIM1
+    RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_TIM1EN;
+    
+    // 2. Настройка PA8 как Alternate Function Push-Pull
+    GPIOA->CRH &= ~(GPIO_CRH_CNF8 | GPIO_CRH_MODE8);
+    GPIOA->CRH |= GPIO_CRH_CNF8_1;        // Alternate function output Push-pull
+    GPIOA->CRH |= GPIO_CRH_MODE8_1 | GPIO_CRH_MODE8_0; // Output mode, max speed 50MHz
+    
+    // 3. Настройка таймера TIM1 для PWM
+    // Частота PWM = 72 МГц / (PSC + 1) / (ARR + 1)
+    // Для 1 кГц: 72,000,000 / (720 - 1) / (100 - 1) ≈ 1000 Гц
+    TIM1->PSC = 720 - 1;      // Предделитель
+    TIM1->ARR = 100 - 1;      // Период (определяет частоту PWM)
+    TIM1->CCR1 = 50;          // Коэффициент заполнения 50% (начальное значение)
+    
+    // 4. Настройка канала 1 в режиме PWM
+    TIM1->CCMR1 |= TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1M_2;  // PWM mode 1
+    TIM1->CCMR1 |= TIM_CCMR1_OC1PE;                      // Preload enable
+    TIM1->CCER |= TIM_CCER_CC1E;                         // Enable channel 1
+    
+    // 5. Включение основного выхода и таймера
+    TIM1->BDTR |= TIM_BDTR_MOE;           // Main output enable
+    TIM1->CR1 |= TIM_CR1_ARPE;            // Auto-reload preload enable
+    TIM1->CR1 |= TIM_CR1_CEN;             // Enable timer
+}
+
+// Функция для установки коэффициента заполнения PWM (0-100)
+void Set_PWM_Duty(uint8_t duty) {
+    if (duty > 100) duty = 100;
+    TIM1->CCR1 = duty;  // ARR = 99, поэтому duty соответствует процентам
+}
+
+void TIM2_Init(void) {
+    // Включить тактирование таймера TIM2
+    RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
+
+    // Настройка предделителя и периода
+    TIM2->PSC = 7200 - 1;     // 72 МГц / 7200 = 10 кГц (0.1 мс)
+    TIM2->ARR = 10*500 - 1;   // 500 мс
+    
+    // Разрешить прерывание по переполнению
+    TIM2->DIER |= TIM_DIER_UIE;
+
+    // Обнулить счетчик и запустить таймер
+    TIM2->CNT = 0;
+    TIM2->CR1 |= TIM_CR1_CEN;
+
+    // Настройка прерывания в NVIC
+    NVIC_EnableIRQ(TIM2_IRQn);
+    NVIC_SetPriority(TIM2_IRQn, 0);
+}
+
+// Обработчик прерывания таймера TIM2
+void TIM2_IRQHandler(void) {
+    if (TIM2->SR & TIM_SR_UIF) {
+        TIM2->SR &= ~TIM_SR_UIF;
+        GPIOC->ODR ^= GPIO_ODR_ODR13;  // Мигаем встроенным светодиодом
+    }
+}
+
+void LED_Init(void) {
+    // Включение тактирования GPIOC
+    RCC->APB2ENR |= RCC_APB2ENR_IOPCEN;
+    
+    // Настройка PC13 как выход Push-Pull
+    GPIOC->CRH &= ~(GPIO_CRH_CNF13 | GPIO_CRH_MODE13);
+    GPIOC->CRH |= GPIO_CRH_MODE13_1 | GPIO_CRH_MODE13_0;
+}
+
+void nop_delay(uint32_t delay) {
+    for (volatile uint32_t i = 0; i < 72*100*delay; i++) {
+        __asm__ volatile ("nop");
+    }
+}
+
+int main(void) {
+    SystemClock_Config();
+    PWM_Init();        // Инициализация PWM на PA8
+    TIM2_Init();
+    LED_Init();
+    
+    // Выключаем встроенный светодиод
+    GPIOC->BSRR = GPIO_BSRR_BS13;
+    
+    // Устанавливаем начальную яркость PWM (50%)
+       
+    while (1) {
+        // Основной цикл - PWM работает автоматически
+        // Можно динамически менять яркость вызовом Set_PWM_Duty()
+        Set_PWM_Duty(10);
+        nop_delay(500);
+        Set_PWM_Duty(80);
+        nop_delay(500);
+    }
+}
