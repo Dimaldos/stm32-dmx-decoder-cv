@@ -156,7 +156,6 @@ void USART1_IRQHandler(void) {
 void USART1_SendChar(uint8_t data) {
     while(!(USART1->SR & USART_SR_TXE)); // Ждать пока буфер передачи не освободится
     USART1->DR = data; // Записать данные в регистр передачи
-    while(!(USART1->SR & USART_SR_TC)); // Ждать завершения передачи
 }
 
 // Отправка строки
