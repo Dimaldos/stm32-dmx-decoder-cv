@@ -37,9 +37,9 @@ void GPIO_config(void) {
     RCC->APB2ENR |= RCC_APB2ENR_IOPAEN; // Тактирование порта A
     RCC->APB2ENR |= RCC_APB2ENR_IOPCEN; // Тактирование порта C
 
-    // Порт PA8 GP output push-pull 50MHz 0011
+    // Порт PA8 AF output push-pull 50MHz 0011
     // Для PWM led
-    GPIOA->CRH &= ~GPIO_CRH_CNF8_1;     // CNF1 = 0     General purpose
+    GPIOA->CRH |= GPIO_CRH_CNF8_1;      // CNF1 = 0     Alternate function
     GPIOA->CRH &= ~GPIO_CRH_CNF8_0;     // CNF0 = 0     push-pull
     GPIOA->CRH |= GPIO_CRH_MODE8_1;     // MODE1 = 1    max speed 50MHz
     GPIOA->CRH |= GPIO_CRH_MODE8_0;     // MODE0 = 1    max speed 50MHz
@@ -72,8 +72,16 @@ void USART1_config(void) {
 
     USART1->CR1 &= ~USART_CR1_UE;           // Отключение USART1
 
-    USART1->BRR = 625;                      // BaudRate 72 000 000 / 115200 = 625
+    USART1->BRR = 288;                      // BaudRate 72 000 000 / 250000 = 288
     
+    // Два стоп-бита
+    USART1->CR2 &= ~USART_CR2_STOP;
+    USART1->CR2 |= USART_CR2_STOP_1;
+
+    // 8 бит данных, без контроля четности
+    USART1->CR1 &= ~USART_CR1_M;     // 8 бит
+    USART1->CR1 &= ~USART_CR1_PCE;   // Без контроля четности
+
     USART1->CR1 |= USART_CR1_TE;            // Включение передатчика
     USART1->CR1 |= USART_CR1_RE;            // Включеник приемника
     USART1->CR1 |= USART_CR1_RXNEIE;        // Включить прерывание по приему
@@ -95,8 +103,8 @@ void PWM_Init(void) {
     // Частота PWM = 72 МГц / (PSC + 1) / (ARR + 1)
     // Для 1 кГц: 72,000,000 / (720 - 1) / (100 - 1) ≈ 1000 Гц
     TIM1->PSC = 720 - 1;      // Предделитель
-    TIM1->ARR = 100 - 1;      // Период (определяет частоту PWM)
-    TIM1->CCR1 = 50;          // Коэффициент заполнения 50% (начальное значение)
+    TIM1->ARR = 256 - 1;      // Период (определяет частоту PWM)
+    TIM1->CCR1 = 127;          // Коэффициент заполнения 50% (начальное значение)
     
     // 4. Настройка канала 1 в режиме PWM
     TIM1->CCMR1 |= TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1M_2;  // PWM mode 1
@@ -111,8 +119,7 @@ void PWM_Init(void) {
 
 // Функция для установки коэффициента заполнения PWM (0-100)
 void Set_PWM_Duty(uint8_t duty) {
-    if (duty > 100) duty = 100;
-    TIM1->CCR1 = duty;  // ARR = 99, поэтому duty соответствует процентам
+    TIM1->CCR1 = duty;  // ARR = 255
 }
 
 void TIM2_Init(void) {
@@ -148,7 +155,10 @@ void USART1_IRQHandler(void) {
     // Проверить флаг приема
     if(USART1->SR & USART_SR_RXNE) {
         uint8_t data = (uint8_t)(USART1->DR & 0xFF); // Принять данные
-        USART1_SendChar(data); // Эхо
+        if (data!=0)
+        {
+            Set_PWM_Duty(data);
+        }
     }
 }
 
@@ -180,15 +190,14 @@ int main(void) {
     
     // Выключаем встроенный светодиод
     GPIOC->BSRR = GPIO_BSRR_BS13;
-    
-    // Устанавливаем начальную яркость PWM (50%)
+    Set_PWM_Duty(0);
        
     while (1) {
         // Основной цикл - PWM работает автоматически
         // Можно динамически менять яркость вызовом Set_PWM_Duty()
-        Set_PWM_Duty(10);
-        nop_delay(500);
-        Set_PWM_Duty(80);
-        nop_delay(500);
+        // Set_PWM_Duty(100);
+        // nop_delay(500);
+        // Set_PWM_Duty(200);
+        // nop_delay(500);
     }
 }
