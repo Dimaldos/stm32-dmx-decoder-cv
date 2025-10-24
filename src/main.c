@@ -51,20 +51,39 @@ void GPIO_config(void) {
     GPIOC->CRH |= GPIO_CRH_MODE13_1;    // MODE1 = 1    max speed 50MHz
     GPIOC->CRH |= GPIO_CRH_MODE13_0;    // MODE0 = 1    max speed 50MHz
 
-    // Порт PA9 input pull-up 1000 ODR=1
+    // Порт PA10 input pull-up 1000 ODR=1
     // Для usart1_rx
-    GPIOA->CRH |= GPIO_CRH_CNF9_1;      // CNF1 = 1     подтяжка
-    GPIOA->CRH &= ~GPIO_CRH_CNF9_0;     // CNF0 = 0     pull-up/pull-down
-    GPIOA->CRH &= ~GPIO_CRH_MODE9_1;    // MODE1 = 0    input
-    GPIOA->CRH &= ~GPIO_CRH_MODE9_0;    // MODE0 = 0    input
-    GPIOA->ODR |= GPIO_ODR_ODR9;        //              push-up
+    GPIOA->CRH |= GPIO_CRH_CNF10_1;      // CNF1 = 1     подтяжка
+    GPIOA->CRH &= ~GPIO_CRH_CNF10_0;     // CNF0 = 0     pull-up/pull-down
+    GPIOA->CRH &= ~GPIO_CRH_MODE10_1;    // MODE1 = 0    input
+    GPIOA->CRH &= ~GPIO_CRH_MODE10_0;    // MODE0 = 0    input
+    GPIOA->ODR |= GPIO_ODR_ODR10;        //              push-up
 
-    // Порт PA10 AF output push-pull 50MHz 1011
+    // Порт PA9 AF output push-pull 50MHz 1011
     // Для usart1_tx
-    GPIOA->CRH |= GPIO_CRH_CNF10_1;     // CNF1 = 1     Alternate fucntion
-    GPIOA->CRH &= ~GPIO_CRH_CNF10_0;    // CNF0 = 0     push-pull
-    GPIOA->CRH |= GPIO_CRH_MODE10_1;    // MODE1 = 1    max speed 50MHz
-    GPIOA->CRH |= GPIO_CRH_MODE10_0;    // MODE0 = 1    max speed 50MHz
+    GPIOA->CRH |= GPIO_CRH_CNF9_1;     // CNF1 = 1     Alternate fucntion
+    GPIOA->CRH &= ~GPIO_CRH_CNF9_0;    // CNF0 = 0     push-pull
+    GPIOA->CRH |= GPIO_CRH_MODE9_1;    // MODE1 = 1    max speed 50MHz
+    GPIOA->CRH |= GPIO_CRH_MODE9_0;    // MODE0 = 1    max speed 50MHz
+}
+
+void USART1_config(void) {
+    RCC->APB2ENR |= RCC_APB2ENR_USART1EN;   // Тактирование USART1 APB2 72MHz
+
+    USART1->CR1 &= ~USART_CR1_UE;           // Отключение USART1
+
+    USART1->BRR = 625;                      // BaudRate 72 000 000 / 115200 = 625
+    
+    USART1->CR1 |= USART_CR1_TE;            // Включение передатчика
+    USART1->CR1 |= USART_CR1_RE;            // Включеник приемника
+    USART1->CR1 |= USART_CR1_RXNEIE;        // Включить прерывание по приему
+    
+    USART1->CR1 |= USART_CR1_UE;            // Включение USART
+
+
+    // Настройка NVIC для USART1
+    NVIC_EnableIRQ(USART1_IRQn);
+    NVIC_SetPriority(USART1_IRQn, 0);
 }
 
 // Функция настройки PWM на PA8 (TIM1_CH1)
@@ -124,6 +143,29 @@ void TIM2_IRQHandler(void) {
     }
 }
 
+// Обработчик прерывания USART1
+void USART1_IRQHandler(void) {
+    // Проверить флаг приема
+    if(USART1->SR & USART_SR_RXNE) {
+        uint8_t data = (uint8_t)(USART1->DR & 0xFF); // Принять данные
+        USART1_SendChar(data); // Эхо
+    }
+}
+
+// Отправка одного символа
+void USART1_SendChar(uint8_t data) {
+    while(!(USART1->SR & USART_SR_TXE)); // Ждать пока буфер передачи не освободится
+    USART1->DR = data; // Записать данные в регистр передачи
+    while(!(USART1->SR & USART_SR_TC)); // Ждать завершения передачи
+}
+
+// Отправка строки
+void USART1_SendString(char *str) {
+    while(*str) {
+        USART1_SendChar(*str++);
+    }
+}
+
 void nop_delay(uint32_t delay) {
     for (volatile uint32_t i = 0; i < 72*100*delay; i++) {
         __asm__ volatile ("nop");
@@ -133,8 +175,9 @@ void nop_delay(uint32_t delay) {
 int main(void) {
     SystemClock_Config();
     GPIO_config();
-    PWM_Init();        // Инициализация PWM на PA8
+    PWM_Init();
     TIM2_Init();
+    USART1_config();
     
     // Выключаем встроенный светодиод
     GPIOC->BSRR = GPIO_BSRR_BS13;
