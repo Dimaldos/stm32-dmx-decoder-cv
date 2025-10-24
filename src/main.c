@@ -1,5 +1,8 @@
 #include "stm32f1xx.h"
 
+#define DMX_ADDRESS 2        // Адрес DMX канала (1-512)
+#define BREAK_THRESHOLD 100  // Порог для определения break (в тиках таймера)
+
 void SystemClock_Config(void) {
     // Включение HSE и ожидание его готовности
     // Внешнее тактирование
@@ -117,9 +120,14 @@ void PWM_Init(void) {
     TIM1->CR1 |= TIM_CR1_CEN;             // Enable timer
 }
 
+uint8_t last_duty = 0;
+
 // Функция для установки коэффициента заполнения PWM (0-100)
 void Set_PWM_Duty(uint8_t duty) {
-    TIM1->CCR1 = duty;  // ARR = 255
+    if (last_duty != duty) {
+        TIM1->CCR1 = duty;  // ARR = 255
+    }
+    last_duty = duty;
 }
 
 void TIM2_Init(void) {
@@ -142,6 +150,17 @@ void TIM2_Init(void) {
     NVIC_SetPriority(TIM2_IRQn, 0);
 }
 
+void TIM3_Init(void) {
+    // Включить тактирование TIM3
+    RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
+    
+    // Настройка таймера на 1 мкс (72 МГц / 72 = 1 МГц)
+    TIM3->PSC = 72 - 1;          // Предделитель
+    TIM3->ARR = 0xFFFF;          // Максимальный период
+    TIM3->CNT = 0;
+    TIM3->CR1 |= TIM_CR1_CEN;    // Запустить таймер
+}
+
 // Обработчик прерывания таймера TIM2
 void TIM2_IRQHandler(void) {
     if (TIM2->SR & TIM_SR_UIF) {
@@ -150,14 +169,58 @@ void TIM2_IRQHandler(void) {
     }
 }
 
+volatile uint16_t dmx_frame_count = 0;
+volatile uint8_t dmx_data[513]; // Буфер для DMX данных (0-512)
+volatile uint8_t dmx_receive_flag = 0;
+volatile uint32_t last_frame_time = 0;
+volatile uint32_t current_time = 0;
+
 // Обработчик прерывания USART1
 void USART1_IRQHandler(void) {
     // Проверить флаг приема
     if(USART1->SR & USART_SR_RXNE) {
+        GPIOC->BSRR = GPIO_BSRR_BR13;
         uint8_t data = (uint8_t)(USART1->DR & 0xFF); // Принять данные
-        if (data!=0)
-        {
-            Set_PWM_Duty(data);
+        
+        current_time = TIM3->CNT;
+        
+        // Безопасное вычисление разности времен с учетом переполнения
+        uint32_t time_diff;
+        if (current_time >= last_frame_time) {
+            time_diff = current_time - last_frame_time;
+        } else {
+            time_diff = (0xFFFF - last_frame_time) + current_time;
+        }
+        
+        if(time_diff > 100) { // Увеличил порог до 100 мкс
+            dmx_frame_count = 0;
+            dmx_receive_flag = 1;
+            // УБРАТЬ отправку 'N' из прерывания!
+        }
+        last_frame_time = current_time;
+        
+        // Если принимаем пакет данных
+        if(dmx_receive_flag) {
+            if(dmx_frame_count == 0) {
+                if(data == 0x00) {
+                    dmx_frame_count++;
+                } else {
+                    dmx_receive_flag = 0;
+                }
+            } else {
+                if(dmx_frame_count <= 512) {
+                    // Если это наш канал - обновляем PWM
+                    if(dmx_frame_count == DMX_ADDRESS) {
+                        Set_PWM_Duty(data);
+                        USART1_SendChar(data);
+                    }
+                }
+                dmx_frame_count++;
+                if(dmx_frame_count > 512) {
+                    dmx_receive_flag = 0;
+                    // УБРАТЬ отправку 'c' из прерывания!
+                }
+            }
         }
     }
 }
@@ -186,6 +249,7 @@ int main(void) {
     GPIO_config();
     PWM_Init();
     TIM2_Init();
+    TIM3_Init();
     USART1_config();
     
     // Выключаем встроенный светодиод
