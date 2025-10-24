@@ -1,7 +1,7 @@
 #include "stm32f1xx.h"
 
 void SystemClock_Config(void) {
-    // 1. Включение HSE и ожидание его готовности
+    // Включение HSE и ожидание его готовности
     // Внешнее тактирование
     RCC->CR |= RCC_CR_HSEON;
     while (!(RCC->CR & RCC_CR_HSERDY));
@@ -9,39 +9,68 @@ void SystemClock_Config(void) {
     // Сброс регистра конфигурации тактирования
     RCC->CFGR = 0;
     
-    // 2. Настройка предделителей шин
+    // Настройка предделителей шин
     RCC->CFGR |= RCC_CFGR_HPRE_0;       // AHB  предделитель /1 = 72 MГц
     RCC->CFGR |= RCC_CFGR_PPRE1_DIV2;   // APB1 предделитель /2 = 36 МГц
     RCC->CFGR |= RCC_CFGR_PPRE2_DIV1;   // APB2 предделитель /1 = 72 МГц
 
-    // 3. PLL
+    // PLL
     RCC->CFGR &= ~RCC_CFGR_PLLMULL;     // сброс регистра PLLMULL
     RCC->CFGR |= RCC_CFGR_PLLMULL9;     // PLLMULL = 9
     RCC->CFGR |= RCC_CFGR_PLLSRC;       // PLLXTPRE на PLL
     RCC->CFGR |= RCC_CFGR_PLLXTPRE_HSE; // HSE на PLLXTPRE
 
-    // 4. Настройка Flash памяти
+    // Настройка Flash памяти
     FLASH->ACR |= FLASH_ACR_LATENCY_2;  // Задержка доступа к памяти 2 такта 
     FLASH->ACR |= FLASH_ACR_PRFTBE;     // Подгрузка инструкций пачками (prefetch четыре инструкции за раз)
 
-    // 5. Включение PLL и ожидание готовности
+    // Включение PLL и ожидание готовности
     RCC->CR |= RCC_CR_PLLON;
     while (!(RCC->CR & RCC_CR_PLLRDY));
     
-    // 6. Переключение системной частоты на PLL
+    // Переключение системной частоты на PLL
     RCC->CFGR |= RCC_CFGR_SW_PLL; // SW на PLL
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL);
 }
 
+void GPIO_config(void) {
+    RCC->APB2ENR |= RCC_APB2ENR_IOPAEN; // Тактирование порта A
+    RCC->APB2ENR |= RCC_APB2ENR_IOPCEN; // Тактирование порта C
+
+    // Порт PA8 GP output push-pull 50MHz 0011
+    // Для PWM led
+    GPIOA->CRH &= ~GPIO_CRH_CNF8_1;     // CNF1 = 0     General purpose
+    GPIOA->CRH &= ~GPIO_CRH_CNF8_0;     // CNF0 = 0     push-pull
+    GPIOA->CRH |= GPIO_CRH_MODE8_1;     // MODE1 = 1    max speed 50MHz
+    GPIOA->CRH |= GPIO_CRH_MODE8_0;     // MODE0 = 1    max speed 50MHz
+
+    // Порт PC13 GP output push-pull 50MHz 0011
+    // Для onBoard led
+    GPIOC->CRH &= ~GPIO_CRH_CNF13_1;    // CNF1 = 0     General purpose
+    GPIOC->CRH &= ~GPIO_CRH_CNF13_0;    // CNF0 = 0     push-pull
+    GPIOC->CRH |= GPIO_CRH_MODE13_1;    // MODE1 = 1    max speed 50MHz
+    GPIOC->CRH |= GPIO_CRH_MODE13_0;    // MODE0 = 1    max speed 50MHz
+
+    // Порт PA9 input pull-up 1000 ODR=1
+    // Для usart1_rx
+    GPIOA->CRH |= GPIO_CRH_CNF9_1;      // CNF1 = 1     подтяжка
+    GPIOA->CRH &= ~GPIO_CRH_CNF9_0;     // CNF0 = 0     pull-up/pull-down
+    GPIOA->CRH &= ~GPIO_CRH_MODE9_1;    // MODE1 = 0    input
+    GPIOA->CRH &= ~GPIO_CRH_MODE9_0;    // MODE0 = 0    input
+    GPIOA->ODR |= GPIO_ODR_ODR9;        //              push-up
+
+    // Порт PA10 AF output push-pull 50MHz 1011
+    // Для usart1_tx
+    GPIOA->CRH |= GPIO_CRH_CNF10_1;     // CNF1 = 1     Alternate fucntion
+    GPIOA->CRH &= ~GPIO_CRH_CNF10_0;    // CNF0 = 0     push-pull
+    GPIOA->CRH |= GPIO_CRH_MODE10_1;    // MODE1 = 1    max speed 50MHz
+    GPIOA->CRH |= GPIO_CRH_MODE10_0;    // MODE0 = 1    max speed 50MHz
+}
+
 // Функция настройки PWM на PA8 (TIM1_CH1)
 void PWM_Init(void) {
-    // 1. Включение тактирования GPIOA и TIM1
-    RCC->APB2ENR |= RCC_APB2ENR_IOPAEN | RCC_APB2ENR_TIM1EN;
-    
-    // 2. Настройка PA8 как Alternate Function Push-Pull
-    GPIOA->CRH &= ~(GPIO_CRH_CNF8 | GPIO_CRH_MODE8);
-    GPIOA->CRH |= GPIO_CRH_CNF8_1;        // Alternate function output Push-pull
-    GPIOA->CRH |= GPIO_CRH_MODE8_1 | GPIO_CRH_MODE8_0; // Output mode, max speed 50MHz
+    // 1. Включение тактирования TIM1
+    RCC->APB2ENR |= RCC_APB2ENR_TIM1EN;
     
     // 3. Настройка таймера TIM1 для PWM
     // Частота PWM = 72 МГц / (PSC + 1) / (ARR + 1)
@@ -95,15 +124,6 @@ void TIM2_IRQHandler(void) {
     }
 }
 
-void LED_Init(void) {
-    // Включение тактирования GPIOC
-    RCC->APB2ENR |= RCC_APB2ENR_IOPCEN;
-    
-    // Настройка PC13 как выход Push-Pull
-    GPIOC->CRH &= ~(GPIO_CRH_CNF13 | GPIO_CRH_MODE13);
-    GPIOC->CRH |= GPIO_CRH_MODE13_1 | GPIO_CRH_MODE13_0;
-}
-
 void nop_delay(uint32_t delay) {
     for (volatile uint32_t i = 0; i < 72*100*delay; i++) {
         __asm__ volatile ("nop");
@@ -112,9 +132,9 @@ void nop_delay(uint32_t delay) {
 
 int main(void) {
     SystemClock_Config();
+    GPIO_config();
     PWM_Init();        // Инициализация PWM на PA8
     TIM2_Init();
-    LED_Init();
     
     // Выключаем встроенный светодиод
     GPIOC->BSRR = GPIO_BSRR_BS13;
